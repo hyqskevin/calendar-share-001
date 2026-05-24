@@ -1,0 +1,171 @@
+// 日程共享平台 - Prisma 数据模型
+// 技术方案：calendar-share-001
+// 评审状态：APPROVED
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// 用户表
+// ============================================================
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique @db.VarChar(255)
+  username     String   @db.VarChar(100)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  avatarUrl    String?  @map("avatar_url") @db.VarChar(500)
+  tokenVersion Int      @default(1) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  organizedEvents  CalendarEvent[]    @relation("EventOrganizer")
+  invitations      EventInvitation[]  @relation("InvitationRecipient")
+  sentInvitations  EventInvitation[]  @relation("InvitationInviter")
+  requests         EventRequest[]     @relation("RequestRequester")
+
+  @@map("users")
+}
+
+// ============================================================
+// 日程表
+// ============================================================
+model CalendarEvent {
+  id           String            @id @default(uuid())
+  organizerId  String            @map("organizer_id")
+  title        String            @db.VarChar(255)
+  description  String?           @db.Text
+  startTime    DateTime          @map("start_time") @db.Timestamptz
+  endTime      DateTime          @map("end_time") @db.Timestamptz
+  timezone     String            @default("Asia/Shanghai") @db.VarChar(50)
+  location     String?           @db.VarChar(255)
+  visibility   EventVisibility   @default(Private)
+  status       EventStatus       @default(Confirmed)
+  maxAttendees Int               @default(0) @map("max_attendees")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  @@index([organizerId])
+  @@index([startTime, endTime])
+  @@index([status])
+
+  organizer        User              @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
+  invitationKeys   InvitationKey[]
+  invitations      EventInvitation[]
+  requests         EventRequest[]
+  conflictRequests EventRequest[]     @relation("RequestConflictEvent")
+
+  @@map("calendar_events")
+}
+
+enum EventVisibility {
+  Private @map("private")
+  Public  @map("public")
+}
+
+enum EventStatus {
+  Confirmed @map("confirmed")
+  Cancelled @map("cancelled")
+}
+
+// ============================================================
+// 邀请密钥表
+// ============================================================
+model InvitationKey {
+  id        String    @id @default(uuid())
+  eventId   String    @map("event_id")
+  keyCode   String    @unique @db.VarChar(64)
+  maxUses   Int       @default(1) @map("max_uses")
+  usedCount Int       @default(0) @map("used_count")
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([keyCode])
+  @@index([eventId])
+
+  event CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@map("invitation_keys")
+}
+
+// ============================================================
+// 日程邀请记录表
+// ============================================================
+model EventInvitation {
+  id          String            @id @default(uuid())
+  eventId     String            @map("event_id")
+  userId      String            @map("user_id")
+  inviterId   String            @map("inviter_id")
+  role        InvitationRole    @default(Attendee)
+  status      InvitationStatus  @default(Pending)
+  respondedAt DateTime?         @map("responded_at") @db.Timestamptz
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@index([eventId])
+  @@index([status])
+
+  event   CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user    User          @relation("InvitationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  inviter User          @relation("InvitationInviter", fields: [inviterId], references: [id])
+
+  @@map("event_invitations")
+}
+
+enum InvitationRole {
+  Organizer @map("organizer")
+  Attendee  @map("attendee")
+}
+
+enum InvitationStatus {
+  Pending  @map("pending")
+  Accepted @map("accepted")
+  Declined @map("declined")
+  Removed  @map("removed")
+}
+
+// ============================================================
+// 日程申请记录表
+// ============================================================
+model EventRequest {
+  id              String        @id @default(uuid())
+  eventId         String        @map("event_id")
+  requesterId     String        @map("requester_id")
+  requestType     RequestType
+  status          RequestStatus @default(Pending)
+  reason          String?       @db.Text
+  conflictEventId String?       @map("conflict_event_id")
+  respondedAt     DateTime?     @map("responded_at") @db.Timestamptz
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  @@unique([eventId, requesterId, requestType])
+  @@index([requesterId])
+  @@index([eventId])
+  @@index([status])
+
+  event         CalendarEvent  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  requester     User           @relation("RequestRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  conflictEvent CalendarEvent? @relation("RequestConflictEvent", fields: [conflictEventId], references: [id], onDelete: SetNull)
+
+  @@map("event_requests")
+}
+
+enum RequestType {
+  Join    @map("join")
+  Decline @map("decline")
+}
+
+enum RequestStatus {
+  Pending   @map("pending")
+  Approved  @map("approved")
+  Rejected  @map("rejected")
+  Cancelled @map("cancelled")
+}
